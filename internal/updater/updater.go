@@ -144,7 +144,7 @@ func processContainer(ctx context.Context, log *slog.Logger, cfg *config.Config,
 	}
 	managed = true
 
-	name, imageRef, oldImageID, ok := containerImageState(in)
+	name, imageRef, oldImageID, ok := resolvePullImageRef(ctx, dc, in)
 	if !ok {
 		return managed, nil
 	}
@@ -182,7 +182,7 @@ func processContainer(ctx context.Context, log *slog.Logger, cfg *config.Config,
 		return managed, nil
 	}
 
-	return managed, recreateContainer(ctx, log, cfg, dc, m, id, in, imageRef)
+	return managed, recreateContainer(ctx, log, cfg, dc, m, id, in, imageRef, newImageID)
 }
 
 func rolloutLinkGroup(ctx context.Context, log *slog.Logger, cfg *config.Config, dc Docker, m *metrics.Metrics, group string, members []linkgroup.Member) error {
@@ -196,8 +196,9 @@ func rolloutLinkGroup(ctx context.Context, log *slog.Logger, cfg *config.Config,
 	}
 
 	anyChanged := false
+	pulledImageIDs := make(map[string]string, len(members))
 	for _, mm := range members {
-		_, imageRef, oldImageID, ok := containerImageState(mm.Inspect)
+		_, imageRef, oldImageID, ok := resolvePullImageRef(ctx, dc, mm.Inspect)
 		if !ok {
 			continue
 		}
@@ -210,6 +211,7 @@ func rolloutLinkGroup(ctx context.Context, log *slog.Logger, cfg *config.Config,
 		if err != nil {
 			return err
 		}
+		pulledImageIDs[mm.ID] = newImageID
 		if changed {
 			anyChanged = true
 			log.Info("new image available",
@@ -278,11 +280,15 @@ func rolloutLinkGroup(ctx context.Context, log *slog.Logger, cfg *config.Config,
 
 	for _, id := range orders.Start {
 		mm := memberByID[id]
-		_, imageRef, _, ok := containerImageState(mm.Inspect)
+		_, imageRef, _, ok := resolvePullImageRef(ctx, dc, mm.Inspect)
 		if !ok {
 			return fmt.Errorf("container %q: no image in inspect", mm.Name)
 		}
-		if err := createAndStartFromInspect(ctx, log, cfg, dc, m, mm.Inspect, imageRef, mm.ID); err != nil {
+		createImageRef, err := resolveCreateImageRef(ctx, dc, imageRef, pulledImageIDs[mm.ID])
+		if err != nil {
+			return fmt.Errorf("recreate %s: resolve create image: %w", mm.Name, err)
+		}
+		if err := createAndStartFromInspect(ctx, log, cfg, dc, m, mm.Inspect, imageRef, createImageRef, mm.ID); err != nil {
 			return fmt.Errorf("recreate %s: %w", mm.Name, err)
 		}
 	}
@@ -304,12 +310,62 @@ func containerImageState(in types.ContainerJSON) (name, imageRef, oldImageID str
 		return "", "", "", false
 	}
 	name = strings.TrimPrefix(in.Name, "/")
-	imageRef = strings.TrimSpace(in.Config.Image)
+	imageRef = pullRefFromInspect(in)
 	if imageRef == "" {
 		return "", "", "", false
 	}
 	oldImageID = normalizeImageID(in.Image)
 	return name, imageRef, oldImageID, true
+}
+
+func pullRefFromInspect(in types.ContainerJSON) string {
+	if in.Config == nil {
+		return ""
+	}
+	if labels := in.Config.Labels; labels != nil {
+		if ref := strings.TrimSpace(labels[config.LabelImageRefKey]); ref != "" {
+			return ref
+		}
+	}
+	return strings.TrimSpace(in.Config.Image)
+}
+
+func resolvePullImageRef(ctx context.Context, dc Docker, in types.ContainerJSON) (name, imageRef, oldImageID string, ok bool) {
+	name, imageRef, oldImageID, ok = containerImageState(in)
+	if !ok || !isBareDigestRef(imageRef) {
+		return name, imageRef, oldImageID, ok
+	}
+	img, err := dc.ImageInspect(ctx, imageIDForCreate(oldImageID))
+	if err != nil {
+		return name, imageRef, oldImageID, ok
+	}
+	if len(img.RepoTags) > 0 {
+		imageRef = img.RepoTags[0]
+		return name, imageRef, oldImageID, ok
+	}
+	if len(img.RepoDigests) > 0 {
+		for _, candidate := range mutableRefsFromRepoDigest(img.RepoDigests[0]) {
+			if _, err := dc.ImageInspect(ctx, candidate); err == nil {
+				imageRef = candidate
+				return name, imageRef, oldImageID, ok
+			}
+		}
+		imageRef = img.RepoDigests[0]
+	}
+	return name, imageRef, oldImageID, ok
+}
+
+func mutableRefsFromRepoDigest(repoDigest string) []string {
+	repo, _, ok := strings.Cut(strings.TrimSpace(repoDigest), "@")
+	if !ok || repo == "" {
+		return nil
+	}
+	return []string{repo + ":dev", repo + ":latest"}
+}
+
+func isBareDigestRef(ref string) bool {
+	ref = strings.TrimSpace(ref)
+	return strings.HasPrefix(ref, "sha256:") && !strings.Contains(ref[7:], "/")
 }
 
 func imageChangedAfterPull(ctx context.Context, dc Docker, m *metrics.Metrics, imageRef, oldImageID string) (changed bool, newImageID string, err error) {
@@ -324,16 +380,11 @@ func imageChangedAfterPull(ctx context.Context, dc Docker, m *metrics.Metrics, i
 		return false, "", err
 	}
 	newID := normalizeImageID(newImg.ID)
-	return oldImageID != newID, newID, nil
+	changed = oldImageID != newID
+	return changed, newID, nil
 }
 
-func recreateContainer(ctx context.Context, log *slog.Logger, cfg *config.Config, dc Docker, m *metrics.Metrics, oldCID string, in types.ContainerJSON, imageRef string) error {
-	params, err := recreate.FromInspect(in, imageRef)
-	if err != nil {
-		m.ObserveUpdate("failure", 0)
-		return err
-	}
-
+func recreateContainer(ctx context.Context, log *slog.Logger, cfg *config.Config, dc Docker, m *metrics.Metrics, oldCID string, in types.ContainerJSON, imageRef, pulledImageID string) error {
 	sec := int(cfg.StopTimeout.Round(time.Second) / time.Second)
 	if sec < 1 {
 		sec = 1
@@ -349,6 +400,18 @@ func recreateContainer(ctx context.Context, log *slog.Logger, cfg *config.Config
 		return err
 	}
 
+	params, err := recreate.FromInspect(in, imageRef)
+	if err != nil {
+		m.ObserveUpdate("failure", time.Since(recStart))
+		return err
+	}
+	createImageRef, err := resolveCreateImageRef(ctx, dc, imageRef, pulledImageID)
+	if err != nil {
+		m.ObserveUpdate("failure", time.Since(recStart))
+		return err
+	}
+	applyCreateImage(params, createImageRef, imageRef)
+
 	if err := createAndStartFromParams(ctx, log, cfg, dc, m, recStart, params, imageRef, oldCID); err != nil {
 		return err
 	}
@@ -361,12 +424,13 @@ func recreateContainer(ctx context.Context, log *slog.Logger, cfg *config.Config
 	return nil
 }
 
-func createAndStartFromInspect(ctx context.Context, log *slog.Logger, cfg *config.Config, dc Docker, m *metrics.Metrics, in types.ContainerJSON, imageRef, oldCID string) error {
+func createAndStartFromInspect(ctx context.Context, log *slog.Logger, cfg *config.Config, dc Docker, m *metrics.Metrics, in types.ContainerJSON, imageRef, createImageRef, oldCID string) error {
 	params, err := recreate.FromInspect(in, imageRef)
 	if err != nil {
 		m.ObserveUpdate("failure", 0)
 		return err
 	}
+	applyCreateImage(params, createImageRef, imageRef)
 	recStart := time.Now()
 	return createAndStartFromParams(ctx, log, cfg, dc, m, recStart, params, imageRef, oldCID)
 }
@@ -413,6 +477,53 @@ func normalizeImageID(id string) string {
 	id = strings.TrimSpace(id)
 	id = strings.TrimPrefix(id, "sha256:")
 	return strings.ToLower(id)
+}
+
+func imageIDForCreate(id string) string {
+	id = normalizeImageID(id)
+	if id == "" {
+		return ""
+	}
+	return "sha256:" + id
+}
+
+func applyCreateImage(params *recreate.Params, createImageRef, pullRef string) {
+	if params == nil || params.Config == nil || createImageRef == "" {
+		return
+	}
+	params.Config.Image = createImageRef
+	if pullRef == "" {
+		return
+	}
+	if params.Config.Labels == nil {
+		params.Config.Labels = map[string]string{}
+	}
+	params.Config.Labels[config.LabelImageRefKey] = pullRef
+}
+
+func resolveCreateImageRef(ctx context.Context, dc Docker, pullRef, pulledImageID string) (string, error) {
+	img, err := dc.ImageInspect(ctx, pullRef)
+	if err != nil {
+		if pulledImageID == "" {
+			return "", err
+		}
+		return imageIDForCreate(pulledImageID), nil
+	}
+	if len(img.RepoDigests) > 0 {
+		return img.RepoDigests[0], nil
+	}
+	return formatCreateImageRef(pullRef, normalizeImageID(img.ID)), nil
+}
+
+func formatCreateImageRef(pullRef, imageID string) string {
+	imageID = normalizeImageID(imageID)
+	if imageID == "" {
+		return ""
+	}
+	if pullRef != "" && !isBareDigestRef(pullRef) && !strings.Contains(pullRef, "@sha256:") {
+		return pullRef + "@sha256:" + imageID
+	}
+	return imageIDForCreate(imageID)
 }
 
 // Managed reports whether a container should be considered for updates.

@@ -21,6 +21,50 @@ func TestNormalizeImageID(t *testing.T) {
 	}
 }
 
+func TestPullRefFromInspect(t *testing.T) {
+	t.Parallel()
+
+	in := types.ContainerJSON{
+		Config: &container.Config{
+			Image: "sha256:abc123",
+			Labels: map[string]string{
+				config.LabelImageRefKey: "localhost:5000/app:dev",
+			},
+		},
+	}
+	if g, w := pullRefFromInspect(in), "localhost:5000/app:dev"; g != w {
+		t.Fatalf("got %q want %q", g, w)
+	}
+
+	in.Config.Labels = nil
+	if g, w := pullRefFromInspect(in), "sha256:abc123"; g != w {
+		t.Fatalf("got %q want %q", g, w)
+	}
+}
+
+func TestIsBareDigestRef(t *testing.T) {
+	t.Parallel()
+	if !isBareDigestRef("sha256:abc123") {
+		t.Fatal("expected bare digest")
+	}
+	if isBareDigestRef("localhost:5000/app:dev") {
+		t.Fatal("tag ref should not be bare digest")
+	}
+	if isBareDigestRef("localhost:5000/app@sha256:abc123") {
+		t.Fatal("repo digest ref should not be bare digest")
+	}
+}
+
+func TestFormatCreateImageRef(t *testing.T) {
+	t.Parallel()
+	if g, w := formatCreateImageRef("localhost:5000/app:dev", "abc123"), "localhost:5000/app:dev@sha256:abc123"; g != w {
+		t.Fatalf("got %q want %q", g, w)
+	}
+	if g, w := formatCreateImageRef("", "abc123"), "sha256:abc123"; g != w {
+		t.Fatalf("got %q want %q", g, w)
+	}
+}
+
 func TestManaged(t *testing.T) {
 	base := types.ContainerJSON{
 		ContainerJSONBase: &types.ContainerJSONBase{

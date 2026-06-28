@@ -1,0 +1,53 @@
+# Local development stack for kran.
+#
+# One-time host setup: allow the local registry in /etc/docker/daemon.json
+#   { "insecure-registries": ["localhost:5000", "127.0.0.0/8"] }
+# then restart Docker. See README "Development".
+#
+# Quick start:
+#   ./scripts/dev-up.sh
+#
+# Push a new digest and trigger an update:
+#   ./scripts/dev-publish-test-image.sh v2
+#   ./scripts/dev-trigger-tick.sh
+
+services:
+  registry:
+    image: registry:2
+    container_name: kran-dev-registry
+    ports:
+      - "5000:5000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:5000/v2/"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  kran:
+    container_name: kran-dev
+    build: .
+    image: kran:debug
+    restart: unless-stopped
+    depends_on:
+      registry:
+        condition: service_healthy
+    ports:
+      - "9090:9090"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./dev/kran.yaml:/etc/kran/kran.yaml:ro
+      # Fast iteration: build on the host (go build -o kran ./app), then restart kran.
+      # - ./kran:/usr/local/bin/kran:ro
+    environment:
+      KRAN_CONFIG: /etc/kran/kran.yaml
+
+  test-app:
+    container_name: test-app
+    image: localhost:5000/kran-test:dev
+    restart: unless-stopped
+    depends_on:
+      registry:
+        condition: service_healthy
+    labels:
+      kran.enable: "true"

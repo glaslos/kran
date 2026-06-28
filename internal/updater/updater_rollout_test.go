@@ -22,6 +22,7 @@ type rolloutFake struct {
 	removed     []string
 	started     []string
 	created     []string
+	createImage map[string]string
 
 	// Local image digest per ref (ImageInspect); PullImage may update this.
 	imgRefDigest map[string]string
@@ -33,8 +34,9 @@ type rolloutFake struct {
 
 func newRolloutFake() *rolloutFake {
 	f := &rolloutFake{
-		dbID:  "dbdbdbdbdbdb",
-		appID: "appappappappap",
+		dbID:        "dbdbdbdbdbdb",
+		appID:       "appappappappap",
+		createImage: make(map[string]string),
 		imgRefDigest: map[string]string{
 			"postgres:16":   "sha256:db111",
 			"my/app:latest": "sha256:app111",
@@ -121,6 +123,9 @@ func (f *rolloutFake) Remove(ctx context.Context, id string, removeVolumes bool)
 
 func (f *rolloutFake) Create(ctx context.Context, name string, cfg *container.Config, hc *container.HostConfig, nc *network.NetworkingConfig) (string, error) {
 	f.created = append(f.created, name)
+	if cfg != nil {
+		f.createImage[name] = cfg.Image
+	}
 	return "new-" + name, nil
 }
 
@@ -165,6 +170,12 @@ func TestTick_linkGroup_rolloutOrder(t *testing.T) {
 	}
 	if len(f.started) != 2 {
 		t.Fatalf("started %v", f.started)
+	}
+	if g, w := f.createImage["myapp"], "my/app:latest@sha256:app999"; g != w {
+		t.Fatalf("myapp create image %q want %q", g, w)
+	}
+	if g, w := f.createImage["mydb"], "postgres:16@sha256:db111"; g != w {
+		t.Fatalf("mydb create image %q want %q", g, w)
 	}
 }
 

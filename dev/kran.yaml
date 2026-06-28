@@ -1,0 +1,6 @@
+interval: 30s
+label_enable: true
+self_name: kran-dev
+log_level: debug
+http_addr: ":9090"
+webhook_api_key: dev

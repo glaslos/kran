@@ -33,6 +33,9 @@ const (
 	LabelIgnoreKey    = "kran.ignore"
 	LabelLinkGroupKey = "kran.link_group"
 	LabelDependsOnKey = "kran.depends_on"
+	// LabelImageRefKey stores the registry tag kran should pull (e.g. my/app:latest).
+	// Set on recreate when Config.Image is pinned to a digest.
+	LabelImageRefKey = "kran.image_ref"
 )
 
 // Config holds runtime options for kran.

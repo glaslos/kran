@@ -175,6 +175,62 @@ go build -o kran ./app
 docker build -t kran:local .
 ```
 
+## Development
+
+Use [`docker-compose.dev.yaml`](docker-compose.dev.yaml) for a local stack with a registry, kran, and a labeled test workload. Helper scripts live in [`scripts/`](scripts/).
+
+### One-time host setup
+
+Kran pulls test images from a local registry on `localhost:5000`. Add it to the Docker daemon insecure-registries list and restart Docker:
+
+```json
+{
+  "insecure-registries": ["localhost:5000", "127.0.0.0/8"]
+}
+```
+
+On Linux/WSL2 this is usually `/etc/docker/daemon.json`. After editing, restart the Docker service (for example `sudo systemctl restart docker`).
+
+### Quick start
+
+```bash
+./scripts/dev-up.sh
+```
+
+This starts the registry, publishes an initial `localhost:5000/kran-test:dev` image, then brings up kran and `test-app`. Kran listens on `:9090` with webhook key `dev` (see [`dev/kran.yaml`](dev/kran.yaml)).
+
+### Verify container replacement
+
+Push a new digest under the same tag, trigger an immediate tick, then confirm the container was recreated:
+
+```bash
+./scripts/dev-publish-test-image.sh v2
+./scripts/dev-trigger-tick.sh
+# Recreate may take up to the stop timeout (~10s) before the new container appears.
+docker inspect test-app --format '{{.Id}}'
+docker logs test-app 2>&1 | tail -1
+./scripts/dev-logs.sh
+curl -s http://localhost:9090/metrics | grep kran_updates_total
+```
+
+You should see a new container ID, `APP_VERSION=v2` in `test-app` logs, and kran logs showing the recreate.
+
+Use `KRAN_DRY_RUN=1` (env override) or add `dry_run: true` to `dev/kran.yaml` for a safe first run that pulls and detects updates without recreating.
+
+### Fast kran iteration
+
+| Method | When to use | Workflow |
+|--------|-------------|----------|
+| **Host `go run`** | Fastest code edits | `go run ./app --config dev/kran.yaml` (uses host `docker.sock`; stop the compose kran service first) |
+| **Binary mount + restart** | Test containerized kran without rebuilding the image | Uncomment the `./kran:/usr/local/bin/kran:ro` volume in `docker-compose.dev.yaml`, then `go build -o kran ./app && docker compose -f docker-compose.dev.yaml restart kran` |
+| **Compose rebuild** | Match production image | `docker compose -f docker-compose.dev.yaml build kran && docker compose -f docker-compose.dev.yaml up -d kran` |
+
+### Cleanup
+
+```bash
+docker compose -f docker-compose.dev.yaml down -v
+```
+
 ## Limitations
 
 - **`NetworkMode=container:…`** (shared network stack) is not supported for recreate (including grouped rollouts).
