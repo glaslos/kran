@@ -61,19 +61,19 @@ self_name: kran
 | `-stop-timeout` / `KRAN_STOP_TIMEOUT` | Grace period before SIGKILL when stopping (default `10s`) |
 | `-log-json` / `KRAN_LOG_JSON` | Emit structured JSON logs |
 | `-log-level` / `KRAN_LOG_LEVEL` | Minimum log level: `debug`, `info`, `warn`, `error` (default `info`) |
-| `-notify-url` / `KRAN_NOTIFY_URL` | Comma-separated [Shoutrrr](https://containrrr.dev/shoutrrr/) URLs for notifications after a recreate |
+| `-notify-url` / `KRAN_NOTIFY_URL` | Comma-separated notification URLs after a recreate (Gotify natively; other schemes via [Shoutrrr](https://containrrr.dev/shoutrrr/)) |
 | `-http-addr` / `KRAN_HTTP_ADDR` | HTTP listen address (e.g. `:9090`) for `/healthz` and Prometheus `/metrics`; empty disables |
 | `-webhook-api-key` / `KRAN_WEBHOOK_API_KEY` | Shared secret for **`POST /webhook/update`**; requires `-http-addr` to be set. Empty disables the webhook. Authenticate with header `X-API-Key` or `Authorization: Bearer …` |
 
 ### Notifications
 
-After a successful recreate, kran sends a message to every URL in `-notify-url` / `KRAN_NOTIFY_URL` / `notify_url` via [Shoutrrr](https://containrrr.dev/shoutrrr/) (Slack, Discord, Telegram, Gotify, and others). Create a Gotify **application** token, then:
+After a successful recreate, kran sends a message to every URL in `-notify-url` / `KRAN_NOTIFY_URL` / `notify_url`. Most schemes use [Shoutrrr](https://containrrr.dev/shoutrrr/) (Slack, Discord, Telegram, …). **Gotify** is handled natively so Gotify 3 application tokens (`gtfya.…`) work; create an application in Gotify and use its token:
 
 ```yaml
-notify_url: gotify://gotify.example.com/AzyoeNS.D4iJLVa/?priority=5
+notify_url: gotify://gotify.example.com/gtfya.YOUR_APP_TOKEN/?priority=5
 ```
 
-Or via env: `KRAN_NOTIFY_URL='gotify://gotify.example.com/AzyoeNS.D4iJLVa/?priority=5'`. Use `disabletls=yes` for plain HTTP, or insert a reverse-proxy subpath before the token (see [Shoutrrr Gotify](https://containrrr.dev/shoutrrr/v0.8/services/gotify/)). Multiple services can be comma-separated in the same field.
+Or via env: `KRAN_NOTIFY_URL='gotify://gotify.example.com/gtfya.YOUR_APP_TOKEN/?priority=5'`. Query form also works: `gotify://host/message?token=…&priority=5`. Use `disabletls=yes` for plain HTTP, or put a reverse-proxy subpath before the token (`gotify://host/gotify/TOKEN/`). Multiple services can be comma-separated in the same field.
 
 Containers with label `kran.ignore=true` are never updated.
 

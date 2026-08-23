@@ -21,13 +21,26 @@ func SplitURLs(raw string) []string {
 	return out
 }
 
-// Validate checks that each configured URL can be loaded as a Shoutrrr service.
+// Validate checks that each configured URL can be loaded as a notification service.
 func Validate(raw string) error {
 	urls := SplitURLs(raw)
 	if len(urls) == 0 {
 		return nil
 	}
-	_, err := shoutrrr.CreateSender(urls...)
+	var shoutrrrURLs []string
+	for _, u := range urls {
+		if isGotifyURL(u) {
+			if err := validateGotify(u); err != nil {
+				return err
+			}
+			continue
+		}
+		shoutrrrURLs = append(shoutrrrURLs, u)
+	}
+	if len(shoutrrrURLs) == 0 {
+		return nil
+	}
+	_, err := shoutrrr.CreateSender(shoutrrrURLs...)
 	return err
 }
 
@@ -37,13 +50,27 @@ func Send(raw, title, body string) error {
 	if len(urls) == 0 {
 		return nil
 	}
-	r, err := shoutrrr.CreateSender(urls...)
-	if err != nil {
-		return err
+	var (
+		errs         []error
+		shoutrrrURLs []string
+	)
+	for _, u := range urls {
+		if isGotifyURL(u) {
+			errs = append(errs, sendGotify(u, title, body))
+			continue
+		}
+		shoutrrrURLs = append(shoutrrrURLs, u)
 	}
-	params := make(types.Params)
-	params.SetTitle(title)
-	errs := r.Send(body, &params)
+	if len(shoutrrrURLs) > 0 {
+		r, err := shoutrrr.CreateSender(shoutrrrURLs...)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			params := make(types.Params)
+			params.SetTitle(title)
+			errs = append(errs, r.Send(body, &params)...)
+		}
+	}
 	return joinErrors(errs)
 }
 
