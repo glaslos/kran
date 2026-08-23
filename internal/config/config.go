@@ -49,7 +49,7 @@ type Config struct {
 	StopTimeout time.Duration
 	LogJSON     bool
 	LogLevel    slog.Level
-	// NotifyURL is a comma-separated list of Shoutrrr service URLs (e.g. gotify://host/message?token=…).
+	// NotifyURL is a comma-separated list of Shoutrrr service URLs (e.g. gotify://host/AppToken/?priority=5).
 	NotifyURL string
 	// HTTPAddr is the listen address for the HTTP API (e.g. ":9090"). Empty disables the server.
 	HTTPAddr string
@@ -268,7 +268,7 @@ func printUsage() {
 	fmt.Fprintln(out, "  -log-level string")
 	fmt.Fprintln(out, "    debug, info, warn, error (env "+EnvLogLevel+", default info)")
 	fmt.Fprintln(out, "  -notify-url string")
-	fmt.Fprintln(out, "    comma-separated Shoutrrr URLs (env "+EnvNotifyURL+"); e.g. gotify://host/message?token=…")
+	fmt.Fprintln(out, "    comma-separated Shoutrrr URLs (env "+EnvNotifyURL+"); e.g. gotify://host/AppToken/?priority=5")
 	fmt.Fprintln(out, "  -http-addr string")
 	fmt.Fprintln(out, "    HTTP listen address for /healthz and /metrics (env "+EnvHTTPAddr+"); empty to disable")
 	fmt.Fprintln(out, "  -webhook-api-key string")

@@ -7,8 +7,8 @@ import (
 )
 
 func TestSplitURLs(t *testing.T) {
-	got := SplitURLs(" gotify://h/m?token=t , ntfy://x/y ")
-	if len(got) != 2 || got[0] != "gotify://h/m?token=t" || got[1] != "ntfy://x/y" {
+	got := SplitURLs(" gotify://h/AzyoeNS.D4iJLVa/ , ntfy://x/y ")
+	if len(got) != 2 || got[0] != "gotify://h/AzyoeNS.D4iJLVa/" || got[1] != "ntfy://x/y" {
 		t.Fatalf("got %#v", got)
 	}
 	if len(SplitURLs("")) != 0 || len(SplitURLs("  ,  ")) != 0 {

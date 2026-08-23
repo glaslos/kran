@@ -220,7 +220,7 @@ func TestFromArgs_notifyFromFile(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "kran.yaml")
 	content := `
-notify_url: gotify://push.example.com/message?token=secret&priority=8
+notify_url: gotify://push.example.com/AzyoeNS.D4iJLVa/?priority=8
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ notify_url: gotify://push.example.com/message?token=secret&priority=8
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "gotify://push.example.com/message?token=secret&priority=8"
+	want := "gotify://push.example.com/AzyoeNS.D4iJLVa/?priority=8"
 	if cfg.NotifyURL != want {
 		t.Fatalf("NotifyURL: got %q want %q", cfg.NotifyURL, want)
 	}

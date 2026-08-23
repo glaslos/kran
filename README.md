@@ -65,6 +65,16 @@ self_name: kran
 | `-http-addr` / `KRAN_HTTP_ADDR` | HTTP listen address (e.g. `:9090`) for `/healthz` and Prometheus `/metrics`; empty disables |
 | `-webhook-api-key` / `KRAN_WEBHOOK_API_KEY` | Shared secret for **`POST /webhook/update`**; requires `-http-addr` to be set. Empty disables the webhook. Authenticate with header `X-API-Key` or `Authorization: Bearer …` |
 
+### Notifications
+
+After a successful recreate, kran sends a message to every URL in `-notify-url` / `KRAN_NOTIFY_URL` / `notify_url` via [Shoutrrr](https://containrrr.dev/shoutrrr/) (Slack, Discord, Telegram, Gotify, and others). Create a Gotify **application** token, then:
+
+```yaml
+notify_url: gotify://gotify.example.com/AzyoeNS.D4iJLVa/?priority=5
+```
+
+Or via env: `KRAN_NOTIFY_URL='gotify://gotify.example.com/AzyoeNS.D4iJLVa/?priority=5'`. Use `disabletls=yes` for plain HTTP, or insert a reverse-proxy subpath before the token (see [Shoutrrr Gotify](https://containrrr.dev/shoutrrr/v0.8/services/gotify/)). Multiple services can be comma-separated in the same field.
+
 Containers with label `kran.ignore=true` are never updated.
 
 ## HTTP / metrics
