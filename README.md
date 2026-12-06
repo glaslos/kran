@@ -245,3 +245,5 @@ docker compose -f docker-compose.dev.yaml down -v
 
 - **`NetworkMode=container:…`** (shared network stack) is not supported for recreate (including grouped rollouts).
 - Very exotic `docker run` options may not round-trip perfectly through inspect; common Compose-style apps are the target.
+- **Image defaults follow the new image.** Settings the old container got from its image (`ENV`, `CMD`, `ENTRYPOINT`, `WORKDIR`, `USER`, `STOPSIGNAL`, `HEALTHCHECK`, labels, exposed ports, volumes) are dropped on recreate, so the new image's values apply. A value counts as inherited when it equals the old image's, so a setting you made that matches the old image default also follows the new image.
+- **Env files are not re-read.** kran copies the old container's settings; Docker does not record the `--env-file` / `env_file` path. After changing an env file, recreate the container yourself (`docker compose up -d <service>`).

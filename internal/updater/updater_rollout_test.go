@@ -196,3 +196,52 @@ func TestTick_linkGroup_noChange_noStops(t *testing.T) {
 		t.Fatalf("expected no rollout, got stopped=%v removed=%v created=%v", f.stopped, f.removed, f.created)
 	}
 }
+
+// rebaseFake serves image configs by image ID and keeps the created config.
+type rebaseFake struct {
+	*rolloutFake
+	imageConfigs map[string]*container.Config
+	createdCfg   *container.Config
+}
+
+func (f *rebaseFake) ImageInspect(ctx context.Context, ref string) (types.ImageInspect, error) {
+	if c, ok := f.imageConfigs[ref]; ok {
+		return types.ImageInspect{ID: ref, Config: c}, nil
+	}
+	return f.rolloutFake.ImageInspect(ctx, ref)
+}
+
+func (f *rebaseFake) Create(ctx context.Context, name string, cfg *container.Config, hc *container.HostConfig, nc *network.NetworkingConfig) (string, error) {
+	f.createdCfg = cfg
+	return f.rolloutFake.Create(ctx, name, cfg, hc, nc)
+}
+
+func TestRecreateContainer_takesNewImageDefaults(t *testing.T) {
+	f := &rebaseFake{
+		rolloutFake: newRolloutFake(),
+		imageConfigs: map[string]*container.Config{
+			"sha256:app111": {Env: []string{"BODY_SIZE_LIMIT=10M"}, Cmd: []string{"old"}},
+		},
+	}
+	in, err := f.Inspect(context.Background(), f.appID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Config.Env = []string{"BODY_SIZE_LIMIT=10M", "SECRET=x"}
+	in.Config.Cmd = []string{"old"}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := &config.Config{StopTimeout: time.Second}
+	if err := recreateContainer(context.Background(), log, cfg, f, metrics.New(), f.appID, in, "my/app:latest", "sha256:app999"); err != nil {
+		t.Fatal(err)
+	}
+	if f.createdCfg == nil {
+		t.Fatal("no container created")
+	}
+	if len(f.createdCfg.Env) != 1 || f.createdCfg.Env[0] != "SECRET=x" {
+		t.Errorf("Env %v want [SECRET=x]", f.createdCfg.Env)
+	}
+	if f.createdCfg.Cmd != nil {
+		t.Errorf("Cmd %v want unset, so the new image's CMD applies", f.createdCfg.Cmd)
+	}
+}

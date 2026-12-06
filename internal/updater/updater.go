@@ -410,6 +410,7 @@ func recreateContainer(ctx context.Context, log *slog.Logger, cfg *config.Config
 		m.ObserveUpdate("failure", time.Since(recStart))
 		return err
 	}
+	rebaseOnOldImage(ctx, log, dc, params, in)
 	applyCreateImage(params, createImageRef, imageRef)
 
 	if err := createAndStartFromParams(ctx, log, cfg, dc, m, recStart, params, imageRef, oldCID); err != nil {
@@ -430,9 +431,34 @@ func createAndStartFromInspect(ctx context.Context, log *slog.Logger, cfg *confi
 		m.ObserveUpdate("failure", 0)
 		return err
 	}
+	rebaseOnOldImage(ctx, log, dc, params, in)
 	applyCreateImage(params, createImageRef, imageRef)
 	recStart := time.Now()
 	return createAndStartFromParams(ctx, log, cfg, dc, m, recStart, params, imageRef, oldCID)
+}
+
+// rebaseOnOldImage drops the settings the old container inherited from its
+// image, so the new container takes them from the new image
+// (recreate.RebaseOnImage). The old image is still local here: the container
+// is removed, but images are pruned only after the recreate. If it can't be
+// inspected, the old config is kept as it is.
+func rebaseOnOldImage(ctx context.Context, log *slog.Logger, dc Docker, params *recreate.Params, in types.ContainerJSON) {
+	if in.ContainerJSONBase == nil {
+		return
+	}
+	oldImageID := imageIDForCreate(in.Image)
+	if oldImageID == "" {
+		return
+	}
+	img, err := dc.ImageInspect(ctx, oldImageID)
+	if err != nil {
+		log.Warn("old image not found; new container keeps the old image's config defaults",
+			"container", params.Name,
+			"old_image_id", shortID(oldImageID),
+			"err", err)
+		return
+	}
+	recreate.RebaseOnImage(params.Config, img.Config)
 }
 
 func createAndStartFromParams(ctx context.Context, log *slog.Logger, cfg *config.Config, dc Docker, m *metrics.Metrics, recStart time.Time, params *recreate.Params, imageRef, oldCID string) error {
